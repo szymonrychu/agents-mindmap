@@ -3,6 +3,8 @@
 import pytest
 from graph_seed import add_growth, key, seed_map, set_text
 
+pytestmark = pytest.mark.critical
+
 HOSTILE = ['"a" OR -b "', "<script>alert(1)</script>", "żółć ☃ naïve", "'; DROP TABLE nodes;--",
            "a & b | !c", ":*", "((", "\\", "%", "-", '"', "\x00"]  # fmt: skip
 

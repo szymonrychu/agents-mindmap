@@ -1,6 +1,9 @@
 """Node version history routes."""
 
+import pytest
 from test_maps_api import MAP, make_map
+
+pytestmark = pytest.mark.critical
 
 
 async def setup(client):

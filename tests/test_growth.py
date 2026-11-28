@@ -1,7 +1,10 @@
 """Growth areas: create, transitions, reorder, text drives the embedding revision."""
 
 import psycopg
+import pytest
 from test_maps_api import events, make_map
+
+pytestmark = pytest.mark.critical
 
 
 async def node_of(client):

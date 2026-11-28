@@ -14,6 +14,8 @@ from agents_mindmap.api.app import (
 )
 from agents_mindmap.api.errors import ApiError, error_response
 
+pytestmark = pytest.mark.critical
+
 FACTORIES = {
     "web": create_web_app,
     "delegate": create_delegate_app,
