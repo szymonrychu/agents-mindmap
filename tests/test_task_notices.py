@@ -6,6 +6,8 @@ from test_maps_api import make_map
 
 from agents_mindmap.db.events import EVENT_KINDS, SILENT_KINDS, append_event
 
+pytestmark = pytest.mark.critical
+
 
 def rows(db_url, where="true"):
     with psycopg.connect(db_url) as conn:

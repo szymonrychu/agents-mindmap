@@ -1,7 +1,10 @@
 """Edges across maps and projects: write the source, read the destination."""
 
 import psycopg
+import pytest
 from test_maps_api import _insert_inactive, events, make_map
+
+pytestmark = pytest.mark.critical
 
 
 async def two_projects(web_client):

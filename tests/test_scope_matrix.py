@@ -4,6 +4,8 @@ import psycopg
 import pytest
 from test_maps_api import MAP, _insert_inactive, make_map
 
+pytestmark = pytest.mark.critical
+
 TABLES = (
     "maps",
     "nodes",

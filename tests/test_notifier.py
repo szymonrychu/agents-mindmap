@@ -13,6 +13,8 @@ from test_maps_api import make_map
 from agents_mindmap import notifier
 from agents_mindmap.notifier import SessionLookup, TaskboardClient
 
+pytestmark = pytest.mark.critical
+
 TB_TOKEN = "taskboard-fixture"
 
 

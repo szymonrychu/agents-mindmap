@@ -13,6 +13,8 @@ from psycopg import errors, sql
 
 from agents_mindmap.settings import EMBED_DIM, EMBED_MODEL
 
+pytestmark = pytest.mark.critical
+
 FILE = "0001_mindmap.sql"
 FILES = [FILE, "0002_knowledge_maps.sql"]
 
