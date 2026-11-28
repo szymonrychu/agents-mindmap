@@ -84,3 +84,10 @@ Lessons that outlive a session. Newest first.
 - Migration 0002 drops `maps_one_knowledge_per_project` (0001 untouched, it is applied and checksummed). Why: `POST /maps` with `kind=knowledge` returned 409 `slug_taken` whenever the project already had any knowledge map, because every unique violation was mapped to that code. The user decided a project may hold several knowledge maps.
 - `create_map` answers 409 `slug_taken` only for the `maps_project_slug_key` constraint; other unique violations are re-raised.
 - `ensure_knowledge_map` (note capture) finds its map by slug `knowledge` in the project, not by kind, so a user-made knowledge map with another slug is never the capture target and the lazy create never collides.
+
+## 2026-11-28 - S-99: markers, complexity baseline, B3 deletions, next-version CLI
+
+- pytest markers unit, integration, e2e, live, critical registered with `--strict-markers`; `critical` marks versioning, growth, edges, search, outbox notifier and task notices, scope matrix, listener auth (test_app) and migrations. `mise run test:critical` and the CI job `test-critical` run them.
+- ruff gained C90, PLR0911/0912/0915, RET, ERA (max-complexity 10); 5 complexity noqa directives baselined (app `_base_app`, search `build_router`, growth `update_growth_area`, nodes `update_node`, embeddings `_pack`). No new complexity noqa; remove them when touching those functions.
+- Deleted B3 tests (config, structure, docs text, duplicate): test_settings, test_readme_api, test_ci_workflow, test_chart, test_next_version. The chart keeps `lint:chart`; `test:chart` is gone.
+- The release job runs the `next-version` CLI of agents-common (pinned `v0.23.0`) via pipx instead of `scripts/next_version.py` (deleted); output checked identical on a feat commit above v0.2.0.

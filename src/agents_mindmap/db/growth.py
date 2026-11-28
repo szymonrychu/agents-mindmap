@@ -135,7 +135,7 @@ async def add_growth_areas(
     return created
 
 
-async def update_growth_area(
+async def update_growth_area(  # noqa: C901
     conn: psycopg.AsyncConnection,
     key: str,
     *,

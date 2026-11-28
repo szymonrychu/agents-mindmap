@@ -146,7 +146,7 @@ def _tail(paragraphs: list[list[str]], tokens: int) -> list[str]:
     return taken
 
 
-def _pack(heading: str, paragraphs: list[str]) -> list[str]:
+def _pack(heading: str, paragraphs: list[str]) -> list[str]:  # noqa: C901
     """Pack paragraphs under one heading into chunks within the token budget."""
     head_words = _words(heading)
     while head_words and _cost([head_words]) > MAX_HEADING_TOKENS:

@@ -160,7 +160,7 @@ async def _would_cycle(conn: psycopg.AsyncConnection, node_id: int, new_parent: 
     return await cur.fetchone() is not None
 
 
-async def update_node(
+async def update_node(  # noqa: C901, PLR0912
     conn: psycopg.AsyncConnection,
     key: str,
     *,

@@ -76,7 +76,7 @@ class SourceAllowlist:
         await response(scope, receive, send)
 
 
-def _base_app(
+def _base_app(  # noqa: C901
     settings: Settings,
     pool: AsyncConnectionPool | None,
     title: str,

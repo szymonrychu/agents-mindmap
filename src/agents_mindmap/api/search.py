@@ -69,7 +69,7 @@ def parse_kinds(kinds: str | None) -> list[str]:
     return listed
 
 
-def build_router() -> APIRouter:
+def build_router() -> APIRouter:  # noqa: C901
     router = APIRouter()
 
     @router.get("/nodes/{key}/traverse", response_model=SubgraphView)
