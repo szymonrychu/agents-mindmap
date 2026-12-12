@@ -24,7 +24,7 @@ MAX_BATCH_BYTES = 20 * 1024 * 1024
 META_KEY_RE = re.compile(r"^[a-z0-9_.-]{1,64}$")
 META_MAX_KEYS = 64
 META_MAX_VALUE = 2048
-JOB_TIMEOUT_S = 600
+DEFAULT_JOB_TIMEOUT_S = 600.0
 
 TABLE_QUERIES = {
     "maps": "SELECT id, project, slug, kind, title, description, status, created_by, updated_at "
@@ -224,10 +224,12 @@ def _check(resp: httpx.Response, what: str, ok: tuple[int, ...]) -> None:
         raise SystemExit(f"{what} failed: HTTP {resp.status_code}")
 
 
-def _wait_jobs(client: httpx.Client, job_ids: list[str], poll_s: float) -> list[str]:
+def _wait_jobs(
+    client: httpx.Client, job_ids: list[str], poll_s: float, timeout_s: float
+) -> list[str]:
     failures = []
     for jid in job_ids:
-        deadline = time.monotonic() + JOB_TIMEOUT_S
+        deadline = time.monotonic() + timeout_s
         while True:
             resp = client.get(f"/api/v1/jobs/{jid}")
             _check(resp, f"job {jid} status", (200,))
@@ -280,6 +282,7 @@ def ingest(
     dry_run: bool = False,
     max_batch: int = MAX_BATCH_BYTES,
     poll_s: float = 2.0,
+    job_timeout_s: float = DEFAULT_JOB_TIMEOUT_S,
 ) -> int:
     docs = [d for d in _read_jsonl(src / "documents.jsonl") if d["collection"].startswith(prefix)]
     links = _read_jsonl(src / "links.jsonl")
@@ -295,7 +298,7 @@ def ingest(
     assert client is not None
     _ensure_collections(client, set(by_coll))
     job_ids = _send_documents(client, by_coll, max_batch)
-    failures = _wait_jobs(client, job_ids, poll_s)
+    failures = _wait_jobs(client, job_ids, poll_s, job_timeout_s)
     for f in failures:
         print(f, file=sys.stderr)
     if failures:
@@ -347,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--tenant", required=True)
     i.add_argument("--token-env", default="ANY_RAG_TOKEN")
     i.add_argument("--collection-prefix", default="mm-")
+    i.add_argument("--job-timeout", type=float, default=DEFAULT_JOB_TIMEOUT_S)
     i.add_argument("--dry-run", action="store_true")
     c = sub.add_parser("counts")
     c.add_argument("--in", dest="src", required=True, type=Path)
@@ -369,7 +373,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"env {a.token_env} is not set")
         headers = {"Authorization": f"Bearer {token}", "X-Any-Rag-Tenant": a.tenant}
         with httpx.Client(base_url=a.url, headers=headers, timeout=120) as client:
-            return ingest(a.src, client, a.collection_prefix, a.dry_run)
+            return ingest(
+                a.src, client, a.collection_prefix, a.dry_run, job_timeout_s=a.job_timeout
+            )
     return 0
 
 

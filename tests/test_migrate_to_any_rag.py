@@ -208,26 +208,32 @@ def test_ingest_link_accepts_only_204(out):
         migrate.ingest(out, client, poll_s=0)
 
 
-def test_job_deadline_is_per_job(out, monkeypatch):
-    ticks = iter(range(10_000))
-    monkeypatch.setattr(migrate.time, "monotonic", lambda: next(ticks))
-    monkeypatch.setattr(migrate, "JOB_TIMEOUT_S", 6)
+def test_stuck_job_times_out_and_other_jobs_are_still_polled(out, capsys):
     rag = FakeRag(existing=["mm-alpha", "mm-beta"])
-    seen: dict[str, int] = {}
+    polled: list[str] = []
 
-    def slow(req):
+    def stuck_first(req):
         if req.url.path.startswith("/api/v1/jobs/"):
-            n = seen[req.url.path] = seen.get(req.url.path, 0) + 1
-            return httpx.Response(200, json={"status": "done" if n > 3 else "running"})
-        return rag(req)
+            jid = req.url.path.rsplit("/", 1)[1]
+            polled.append(jid)
+            return httpx.Response(200, json={"status": "done" if jid != stuck[0] else "running"})
+        resp = rag(req)
+        if req.url.path.endswith("/documents") and not stuck:
+            stuck.append(resp.json()["job_ids"][0])
+        return resp
 
+    stuck: list[str] = []
     client = httpx.Client(
         base_url="https://rag.test",
-        transport=httpx.MockTransport(slow),
+        transport=httpx.MockTransport(stuck_first),
         headers={"Authorization": f"Bearer {TOKEN}", "X-Any-Rag-Tenant": "agents"},
     )
-    assert migrate.ingest(out, client, max_batch=1500, poll_s=0) == 0
-    assert len(seen) >= 3
+    assert migrate.ingest(out, client, max_batch=1500, poll_s=0.001, job_timeout_s=0.05) == 1
+    err = capsys.readouterr().err
+    assert f"job {stuck[0]} timed out" in err
+    assert len(set(polled)) >= 3
+    assert any(j != stuck[0] for j in polled)
+    assert all(m != "POST" or p != "/api/v1/links" for m, p, _ in rag.calls)
 
 
 def test_dry_run_needs_no_token_and_prints_none(out, monkeypatch, capsys):
