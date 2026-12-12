@@ -1,0 +1,6 @@
+[
+ {"id":1,"map_id":1,"node_id":11,"ref_key":"T-5","relation":"researched_by"},
+ {"id":2,"map_id":1,"node_id":11,"ref_key":"S-9","relation":"informs"},
+ {"id":3,"map_id":1,"node_id":11,"ref_key":"S-9","relation":"cites"},
+ {"id":4,"map_id":3,"node_id":null,"ref_key":"S-1","relation":"informs"}
+]
