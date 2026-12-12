@@ -48,7 +48,7 @@ def export_tables(psql: list[str], out: Path) -> dict[str, int]:
     counts = {}
     for name, query in TABLE_QUERIES.items():
         sql = f"SELECT coalesce(json_agg(t), '[]'::json) FROM ({query}) t"
-        proc = subprocess.run(  # noqa: S603
+        proc = subprocess.run(
             [*psql, "-At", "-c", sql], capture_output=True, text=True, check=False
         )
         if proc.returncode != 0:
@@ -67,20 +67,33 @@ def slugify(text: str, limit: int = 60) -> str:
     return s[:limit].strip("-")
 
 
-def _cap(value: str) -> str:
-    return value.encode()[:META_MAX_VALUE].decode(errors="ignore")
-
-
 def _ref_meta(links: list[dict]) -> dict[str, str]:
+    """Join relations per lowercased ref key; keys are `ref.<key>`, sorted for stable order."""
     refs: dict[str, list[str]] = {}
     for link in links:
-        key = link["ref_key"].lower()
-        if not META_KEY_RE.match(key):
-            continue
+        key = f"ref.{link['ref_key'].lower()}"
         rels = refs.setdefault(key, [])
         if link["relation"] not in rels:
             rels.append(link["relation"])
-    return {k: _cap(",".join(v)) for k, v in sorted(refs.items())[:META_MAX_KEYS]}
+    return {k: ",".join(v) for k, v in sorted(refs.items())}
+
+
+def _limit_meta(meta: dict[str, str], path: str) -> dict[str, str]:
+    """Enforce key syntax, value size and key count; report drops (never values) on stderr."""
+    kept: dict[str, str] = {}
+    dropped = 0
+    for k, v in meta.items():
+        if (
+            len(kept) >= META_MAX_KEYS
+            or not META_KEY_RE.match(k)
+            or len(v.encode()) > META_MAX_VALUE
+        ):
+            dropped += 1
+        else:
+            kept[k] = v
+    if dropped:
+        print(f"{path}: dropped {dropped} meta keys", file=sys.stderr)
+    return kept
 
 
 def _node_body(node: dict, areas: list[dict]) -> str:
@@ -122,7 +135,7 @@ def transform(src: Path, out: Path) -> tuple[int, int]:
         meta = {
             "map": f"m-{m['id']}",
             "map_kind": m["kind"],
-            "map_title": _cap(m["title"]),
+            "map_title": m["title"],
             "status": n["status"],
             "created_by": n["created_by"],
             "updated_at": n["updated_at"],
@@ -135,7 +148,7 @@ def transform(src: Path, out: Path) -> tuple[int, int]:
                 "collection": coll,
                 "path": path,
                 "content": _node_body(n, areas.get(n["id"], [])),
-                "meta": meta,
+                "meta": _limit_meta(meta, path),
                 "internal_meta": {"mindmap_node": f"n-{n['id']}"},
             }
         )
@@ -143,14 +156,14 @@ def transform(src: Path, out: Path) -> tuple[int, int]:
         if not m["description"] and m["id"] not in map_links:
             continue
         body = f"# {m['title']}\n\n{m['description']}".rstrip() + "\n"
-        meta = {"map": f"m-{m['id']}", "map_kind": m["kind"], "map_title": _cap(m["title"])}
+        meta = {"map": f"m-{m['id']}", "map_kind": m["kind"], "map_title": m["title"]}
         meta.update(_ref_meta(map_links.get(m["id"], [])))
         docs.append(
             {
                 "collection": f"mm-{m['project']}",
                 "path": f"{m['slug']}/_index.md",
                 "content": body,
-                "meta": meta,
+                "meta": _limit_meta(meta, f"{m['slug']}/_index.md"),
                 "internal_meta": {},
             }
         )
@@ -213,8 +226,8 @@ def _check(resp: httpx.Response, what: str, ok: tuple[int, ...]) -> None:
 
 def _wait_jobs(client: httpx.Client, job_ids: list[str], poll_s: float) -> list[str]:
     failures = []
-    deadline = time.monotonic() + JOB_TIMEOUT_S
     for jid in job_ids:
+        deadline = time.monotonic() + JOB_TIMEOUT_S
         while True:
             resp = client.get(f"/api/v1/jobs/{jid}")
             _check(resp, f"job {jid} status", (200,))
@@ -222,7 +235,7 @@ def _wait_jobs(client: httpx.Client, job_ids: list[str], poll_s: float) -> list[
             if status == "done":
                 break
             if status in ("failed", "dead"):
-                failures.append(f"job {jid} {status}: {resp.json().get('last_error', '')}")
+                failures.append(f"job {jid} {status}")
                 break
             if time.monotonic() > deadline:
                 failures.append(f"job {jid} timed out")
@@ -262,7 +275,7 @@ def _send_documents(
 
 def ingest(
     src: Path,
-    client: httpx.Client,
+    client: httpx.Client | None,
     prefix: str = "mm-",
     dry_run: bool = False,
     max_batch: int = MAX_BATCH_BYTES,
@@ -279,6 +292,7 @@ def ingest(
         print(f"links: {len(links)}")
         return 0
 
+    assert client is not None
     _ensure_collections(client, set(by_coll))
     job_ids = _send_documents(client, by_coll, max_batch)
     failures = _wait_jobs(client, job_ids, poll_s)
@@ -286,12 +300,17 @@ def ingest(
         print(f, file=sys.stderr)
     if failures:
         return 1
+    sent = 0
     for link in links:
-        if not link["from"]["collection"].startswith(prefix):
+        if not (
+            link["from"]["collection"].startswith(prefix)
+            and link["to"]["collection"].startswith(prefix)
+        ):
             continue
         resp = client.post("/api/v1/links", json=link)
-        _check(resp, "create link", (200, 201, 204, 409))
-    print(f"links: {len(links)} sent")
+        _check(resp, "create link", (204,))
+        sent += 1
+    print(f"links: {sent} sent")
     return 0
 
 
@@ -313,8 +332,11 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("export")
-    e.add_argument("--dsn-env", default="MINDMAP_DSN")
-    e.add_argument("--psql", help="command prefix that runs psql, e.g. 'kubectl exec ... -- psql'")
+    e.add_argument(
+        "--psql",
+        required=True,
+        help="command prefix that runs psql, e.g. 'kubectl exec ... -- psql'",
+    )
     e.add_argument("--out", required=True, type=Path)
     t = sub.add_parser("transform")
     t.add_argument("--in", dest="src", required=True, type=Path)
@@ -331,13 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "export":
-        if a.psql:
-            psql = shlex.split(a.psql)
-        else:
-            if a.dsn_env not in os.environ:
-                raise SystemExit(f"env {a.dsn_env} is not set")
-            psql = ["psql", os.environ[a.dsn_env]]
-        for name, n in export_tables(psql, a.out).items():
+        for name, n in export_tables(shlex.split(a.psql), a.out).items():
             print(f"{name}: {n}")
     elif a.cmd == "transform":
         nd, ne = transform(a.src, a.out)
@@ -345,9 +361,11 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "counts":
         for k, v in sorted(counts(a.src).items()):
             print(f"{k}: {v}")
+    elif a.dry_run:
+        return ingest(a.src, None, a.collection_prefix, dry_run=True)
     else:
         token = os.environ.get(a.token_env)
-        if not token and not a.dry_run:
+        if not token:
             raise SystemExit(f"env {a.token_env} is not set")
         headers = {"Authorization": f"Bearer {token}", "X-Any-Rag-Tenant": a.tenant}
         with httpx.Client(base_url=a.url, headers=headers, timeout=120) as client:

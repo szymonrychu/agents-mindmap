@@ -91,3 +91,11 @@ Lessons that outlive a session. Newest first.
 - ruff gained C90, PLR0911/0912/0915, RET, ERA (max-complexity 10); 5 complexity noqa directives baselined (app `_base_app`, search `build_router`, growth `update_growth_area`, nodes `update_node`, embeddings `_pack`). No new complexity noqa; remove them when touching those functions.
 - Deleted B3 tests (config, structure, docs text, duplicate): test_settings, test_readme_api, test_ci_workflow, test_chart, test_next_version. The chart keeps `lint:chart`; `test:chart` is gone.
 - The release job runs the `next-version` CLI of agents-common (pinned `v0.23.0`) via pipx instead of `scripts/next_version.py` (deleted); output checked identical on a feat commit above v0.2.0.
+
+## 2026-12-12 - S-369: migration script to any-rag (T-1552)
+
+- `scripts/migrate_to_any_rag.py` exports, transforms and ingests mind maps into any-rag. Directions are exported only: how they map is decision D6, still pending, so transform and ingest skip them.
+- Collections are `mm-<project>` created with embedder `qwen3`. Export runs only through `--psql "<command prefix>"` (the real run is the kubectl exec prefix), never a DSN option, so no DSN lands in argv.
+- Failed or dead ingest jobs stop the run before any link is sent, so a half-ingested set never gets edges. Failure output is a fixed message plus the job id, never upstream text. Job waits use a per-job deadline.
+- Link meta keys are `ref.<lowercased key>`. any-rag caps meta at 64 keys and 2048 bytes per value: base keys come first, then ref keys sorted; offenders are dropped, counted and reported on stderr per document path (no values).
+- `POST /api/v1/links` counts only 204 as success (any-rag v0.10.0 documents it idempotent); collection create accepts 201 and 409. An edge is skipped when either end is outside `--collection-prefix`.

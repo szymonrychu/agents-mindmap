@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import httpx
@@ -38,8 +40,8 @@ def test_node_document_path_body_and_meta(out):
         "created_by": "session:s1",
         "updated_at": "2026-01-03T00:00:00+00:00",
         "parent": "n-10",
-        "t-5": "researched_by",
-        "s-9": "informs,cites",
+        "ref.s-9": "informs,cites",
+        "ref.t-5": "researched_by",
     }
     assert d["internal_meta"] == {"mindmap_node": "n-11"}
 
@@ -50,7 +52,7 @@ def test_map_description_and_map_links_make_index(out):
     assert idx["content"] == "# Research Map\n\nAbout things.\n"
     assert idx["meta"] == {"map": "m-1", "map_kind": "research", "map_title": "Research Map"}
     linked = docs[("mm-beta", "links-only/_index.md")]
-    assert linked["meta"]["s-1"] == "informs"
+    assert linked["meta"]["ref.s-1"] == "informs"
     assert ("mm-beta", "kb/_index.md") not in docs
 
 
@@ -138,9 +140,118 @@ def test_ingest_reports_failed_job_and_skips_links(out, capsys):
         headers={"Authorization": f"Bearer {TOKEN}", "X-Any-Rag-Tenant": "agents"},
     )
     assert migrate.ingest(out, client, poll_s=0) == 1
-    assert "dead: boom" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "boom" not in err
+    assert re.search(r"job \S+ dead$", err.splitlines()[0])
     assert all(p != "/api/v1/links" for _, p, _ in rag.calls)
 
 
 def test_counts(out):
     assert migrate.counts(out) == {"mm-alpha": 3, "mm-beta": 2, "links": 2}
+
+
+@pytest.mark.parametrize(
+    ("case", "dropped"),
+    [("keys", 12), ("value", 1)],
+)
+def test_meta_caps_drop_keys_and_report_per_path(tmp_path, capsys, case, dropped):
+    src = tmp_path / "src"
+    shutil.copytree(FIXTURE, src)
+    if case == "keys":
+        extra = [
+            {"id": 100 + i, "map_id": 1, "node_id": 10, "ref_key": f"k{i:02d}", "relation": "r"}
+            for i in range(70)
+        ]
+    else:
+        extra = [{"id": 100, "map_id": 1, "node_id": 10, "ref_key": "big", "relation": "x" * 3000}]
+    links = json.loads((src / "links.json").read_text()) + extra
+    (src / "links.json").write_text(json.dumps(links))
+    out = tmp_path / "out"
+    migrate.transform(src, out)
+    d = docs_of(out)[("mm-alpha", "research/n-10-root-topic.md")]
+    assert len(d["meta"]) <= 64
+    assert all(len(v.encode()) <= 2048 for v in d["meta"].values())
+    assert list(d["meta"])[:6] == [
+        "map",
+        "map_kind",
+        "map_title",
+        "status",
+        "created_by",
+        "updated_at",
+    ]
+    err = capsys.readouterr().err
+    assert f"research/n-10-root-topic.md: dropped {dropped} meta keys" in err
+    assert "xxxx" not in err
+
+
+def test_ingest_skips_link_when_either_end_is_filtered(out):
+    rag = FakeRag(existing=["mm-alpha", "mm-beta"])
+    migrate.ingest(out, rag.client(), prefix="mm-alpha", poll_s=0)
+    posts = [p for m, p, _ in rag.calls if m == "POST" and p == "/api/v1/links"]
+    assert len(posts) == 1
+
+
+def test_ingest_link_accepts_only_204(out):
+    rag = FakeRag(existing=["mm-alpha", "mm-beta"])
+
+    def odd(req):
+        if req.url.path == "/api/v1/links":
+            return httpx.Response(201, json={})
+        return rag(req)
+
+    client = httpx.Client(
+        base_url="https://rag.test",
+        transport=httpx.MockTransport(odd),
+        headers={"Authorization": f"Bearer {TOKEN}", "X-Any-Rag-Tenant": "agents"},
+    )
+    with pytest.raises(SystemExit):
+        migrate.ingest(out, client, poll_s=0)
+
+
+def test_job_deadline_is_per_job(out, monkeypatch):
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(migrate.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(migrate, "JOB_TIMEOUT_S", 6)
+    rag = FakeRag(existing=["mm-alpha", "mm-beta"])
+    seen: dict[str, int] = {}
+
+    def slow(req):
+        if req.url.path.startswith("/api/v1/jobs/"):
+            n = seen[req.url.path] = seen.get(req.url.path, 0) + 1
+            return httpx.Response(200, json={"status": "done" if n > 3 else "running"})
+        return rag(req)
+
+    client = httpx.Client(
+        base_url="https://rag.test",
+        transport=httpx.MockTransport(slow),
+        headers={"Authorization": f"Bearer {TOKEN}", "X-Any-Rag-Tenant": "agents"},
+    )
+    assert migrate.ingest(out, client, max_batch=1500, poll_s=0) == 0
+    assert len(seen) >= 3
+
+
+def test_dry_run_needs_no_token_and_prints_none(out, monkeypatch, capsys):
+    monkeypatch.setenv("ANY_RAG_TOKEN", TOKEN)
+    args = ["ingest", "--in", str(out), "--url", "https://rag.test", "--tenant", "agents"]
+    assert migrate.main([*args, "--dry-run"]) == 0
+    monkeypatch.delenv("ANY_RAG_TOKEN")
+    assert migrate.main([*args, "--dry-run"]) == 0
+    cap = capsys.readouterr()
+    assert TOKEN not in cap.out + cap.err
+
+
+def test_export_runs_through_psql_prefix_only(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(migrate.subprocess, "run", fake_run)
+    assert (
+        migrate.main(["export", "--psql", "kubectl exec p -- psql -U u", "--out", str(tmp_path)])
+        == 0
+    )
+    assert calls and all(c[:6] == ["kubectl", "exec", "p", "--", "psql", "-U"] for c in calls)
+    with pytest.raises(SystemExit):
+        migrate.main(["export", "--dsn-env", "X", "--out", str(tmp_path)])
