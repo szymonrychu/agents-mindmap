@@ -1,0 +1,5 @@
+[
+ {"id":1,"project":"alpha","slug":"research","kind":"research","title":"Research Map","description":"About things.","status":"active","created_by":"user:a","updated_at":"2026-01-01T00:00:00+00:00"},
+ {"id":2,"project":"beta","slug":"kb","kind":"knowledge","title":"Beta KB","description":"","status":"active","created_by":"user:a","updated_at":"2026-01-01T00:00:00+00:00"},
+ {"id":3,"project":"beta","slug":"links-only","kind":"research","title":"Linked","description":"","status":"active","created_by":"user:a","updated_at":"2026-01-01T00:00:00+00:00"}
+]
